@@ -2,7 +2,7 @@
 FROM node:20-alpine AS build-stage
 WORKDIR /app
 COPY apps/web/package*.json ./
-RUN npm install
+RUN npm ci --ignore-scripts
 COPY apps/web/ ./
 RUN npm run build
 

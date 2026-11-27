@@ -20,7 +20,7 @@ const fetchTareas = async () => {
 
 // Se ejecuta automáticamente cuando el componente se monta en pantalla
 onMounted(() => {
-  fetchTareas()
+  void fetchTareas()
 })
 </script>
 
