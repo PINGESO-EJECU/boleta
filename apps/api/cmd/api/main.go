@@ -9,19 +9,24 @@ import (
 
 	"github.com/kamenrader36/boleta/config"      // Hito 2: reemplazar por internal/store con pgxpool
 	"github.com/kamenrader36/boleta/controllers" // Hito 2: eliminar paquete de ejemplo "tareas"
-	"github.com/kamenrader36/boleta/internal/api"
+	"github.com/kamenrader36/boleta/internal/handler"
+	"github.com/kamenrader36/boleta/internal/service"
+	"github.com/kamenrader36/boleta/internal/store"
 )
 
 func setupRouter() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/tareas", controllers.GetTareas)         // Hito 2: eliminar rutas legacy de tareas
-	mux.HandleFunc("POST /api/tareas", controllers.CreateTarea)      // Hito 2: eliminar rutas legacy de tareas
-	mux.HandleFunc("OPTIONS /api/tareas", controllers.GetTareas)     // Hito 2: eliminar rutas legacy de tareas
-	mux.HandleFunc("GET /api/v1/tareas", controllers.GetTareas)      // Hito 2: eliminar rutas legacy de tareas
-	mux.HandleFunc("POST /api/v1/tareas", controllers.CreateTarea)   // Hito 2: eliminar rutas legacy de tareas
-	mux.HandleFunc("OPTIONS /api/v1/tareas", controllers.GetTareas)  // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("GET /api/tareas", controllers.GetTareas)        // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("POST /api/tareas", controllers.CreateTarea)     // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("OPTIONS /api/tareas", controllers.GetTareas)    // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("GET /api/v1/tareas", controllers.GetTareas)     // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("POST /api/v1/tareas", controllers.CreateTarea)  // Hito 2: eliminar rutas legacy de tareas
+	mux.HandleFunc("OPTIONS /api/v1/tareas", controllers.GetTareas) // Hito 2: eliminar rutas legacy de tareas
 
-	api.RegistrarRutasBoletaMock(mux) // Hito 2: envolver mux con humago.New(mux, config) y middleware JWT/slog
+	boletaStore := store.NewMemoryBoletaStore()
+	boletaSvc := service.NewBoletaService(boletaStore)
+	boletaHandler := handler.NewBoletaHandler(boletaSvc)
+	boletaHandler.RegistrarRutas(mux) // Hito 2: envolver mux con humago.New(mux, config) y middleware JWT/slog
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

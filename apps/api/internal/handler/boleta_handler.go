@@ -1,0 +1,128 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/kamenrader36/boleta/internal/domain"
+	"github.com/kamenrader36/boleta/internal/service"
+)
+
+type BoletaHandler struct {
+	service *service.BoletaService
+}
+
+func NewBoletaHandler(svc *service.BoletaService) *BoletaHandler {
+	return &BoletaHandler{service: svc}
+}
+
+func (h *BoletaHandler) RegistrarRutas(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/boletas", h.ListarBoletas)
+	mux.HandleFunc("POST /api/boletas", h.EmitirBoleta)
+	mux.HandleFunc("GET /api/boletas/{id}", h.ObtenerBoletaPorID)
+	mux.HandleFunc("POST /api/boletas/{id}/anulacion", h.AnularBoleta)
+}
+
+func responderProblema(w http.ResponseWriter, status int, title, detail, instance string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(domain.ProblemaRFC9457{
+		Type:     "about:blank",
+		Title:    title,
+		Status:   status,
+		Detail:   detail,
+		Instance: instance,
+	})
+}
+
+func (h *BoletaHandler) ListarBoletas(w http.ResponseWriter, r *http.Request) {
+	estado := r.URL.Query().Get("estado")
+	boletas, err := h.service.ListarBoletas(r.Context(), estado)
+	if err != nil {
+		responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al listar boletas.", r.URL.Path)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(boletas)
+}
+
+func (h *BoletaHandler) EmitirBoleta(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
+		responderProblema(w, http.StatusBadRequest, "Bad Request", "El header Idempotency-Key es obligatorio para emitir una boleta.", r.URL.Path)
+		return
+	}
+
+	var req domain.EmitirBoletaRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		responderProblema(w, http.StatusBadRequest, "Bad Request", "Payload JSON inválido.", r.URL.Path)
+		return
+	}
+
+	nueva, err := h.service.EmitirBoleta(r.Context(), req)
+	if err != nil {
+		if errors.Is(err, domain.ErrValidacion) {
+			responderProblema(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+			return
+		}
+		responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al emitir boleta.", r.URL.Path)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(nueva)
+}
+
+func (h *BoletaHandler) ObtenerBoletaPorID(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	boleta, err := h.service.ObtenerBoletaPorID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, domain.ErrNoEncontrada) {
+			responderProblema(w, http.StatusNotFound, "Not Found", "No existe una boleta con el ID especificado.", r.URL.Path)
+			return
+		}
+		responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al consultar boleta.", r.URL.Path)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(boleta)
+}
+
+func (h *BoletaHandler) AnularBoleta(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
+		responderProblema(w, http.StatusBadRequest, "Bad Request", "El header Idempotency-Key es obligatorio para anular una boleta y devolver stock.", r.URL.Path)
+		return
+	}
+
+	var req domain.AnularBoletaRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		responderProblema(w, http.StatusUnprocessableEntity, "Unprocessable Entity", "Debe indicar un motivo de anulación de al menos 5 caracteres.", r.URL.Path)
+		return
+	}
+
+	id := r.PathValue("id")
+	resp, err := h.service.AnularBoleta(r.Context(), id, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrValidacion):
+			responderProblema(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		case errors.Is(err, domain.ErrNoEncontrada):
+			responderProblema(w, http.StatusNotFound, "Not Found", "No existe una boleta con el ID especificado.", r.URL.Path)
+		case errors.Is(err, domain.ErrYaAnulada):
+			responderProblema(w, http.StatusConflict, "Conflict", "La boleta ya se encuentra ANULADA; no se puede volver a devolver el stock.", r.URL.Path)
+		default:
+			responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al anular boleta.", r.URL.Path)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(resp)
+}
