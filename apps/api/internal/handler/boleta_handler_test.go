@@ -1,15 +1,22 @@
-package api
+package handler
 
 import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/kamenrader36/boleta/internal/service"
+	"github.com/kamenrader36/boleta/internal/store"
 )
 
-func TestBoletaMockEndpoints(t *testing.T) {
+func TestBoletaEndpoints(t *testing.T) {
+	boletaStore := store.NewMemoryBoletaStore()
+	boletaSvc := service.NewBoletaService(boletaStore)
+	boletaHandler := NewBoletaHandler(boletaSvc)
+
 	mux := http.NewServeMux()
-	RegistrarRutasBoletaMock(mux)
+	boletaHandler.RegistrarRutas(mux)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/boletas?estado=EMITIDA", nil)
 	rec := httptest.NewRecorder()
