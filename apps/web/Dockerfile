@@ -1,17 +1,31 @@
-# Etapa 1: Construcción (Build)
-FROM node:20-alpine AS build-stage
-WORKDIR /app
-COPY apps/web/package*.json ./
-RUN npm ci --ignore-scripts
-COPY apps/web/ ./
-RUN npm run build
+# syntax=docker/dockerfile:1.7
+# Etapa 1: Build de Vite
+FROM --platform=$BUILDPLATFORM node:22.22.0-alpine3.23@sha256:e4bf2a82ad0a4037d28035ae71529873c069b13eb0455466ae0bc13363826e34 AS web-build
+WORKDIR /repo
 
-# Etapa 2: Producción (Nginx)
-FROM nginxinc/nginx-unprivileged:alpine AS production-stage
-USER 0:0
-RUN apk update && apk upgrade --no-cache
-COPY --from=build-stage /app/dist /usr/share/nginx/html
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
-USER 101:101
+RUN corepack enable && corepack prepare pnpm@10.13.1 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --ignore-scripts --filter @pingeso-ejecu/boleta-web
+
+COPY apps/web/ ./apps/web/
+RUN pnpm --filter @pingeso-ejecu/boleta-web build
+
+# Etapa 2: Build del spa-server en Go (Go 1.26.11 sin CVEs en stdlib)
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS server-build
+WORKDIR /src
+COPY apps/web/spa-server/main.go ./
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/spa-server ./main.go
+
+# Etapa 3: Runtime Distroless
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
+WORKDIR /app
+COPY --from=server-build --chown=nonroot:nonroot /out/spa-server /app/spa-server
+COPY --from=web-build --chown=nonroot:nonroot /repo/apps/web/dist /srv
+USER nonroot:nonroot
 EXPOSE 8080
-CMD ["nginx", "-g", "daemon off;"]
+ENTRYPOINT ["/app/spa-server"]
