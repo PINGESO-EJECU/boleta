@@ -6,10 +6,29 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path"
 	"strings"
 	"time"
 )
+
+type spaResponseWriter struct {
+	http.ResponseWriter
+	notFound bool
+}
+
+func (w *spaResponseWriter) WriteHeader(code int) {
+	if code == http.StatusNotFound {
+		w.notFound = true
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *spaResponseWriter) Write(b []byte) (int, error) {
+	if w.notFound {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
 
 func main() {
 	backendURL := os.Getenv("BACKEND_URL")
@@ -32,31 +51,26 @@ func main() {
 		proxy.ServeHTTP(w, r)
 	})
 
-	staticDir := http.Dir("/srv")
-	fileServer := http.FileServer(staticDir)
+	fileServer := http.FileServer(http.FS(os.DirFS("/srv")))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
-		cleanPath := path.Clean("/" + r.URL.Path)
-		if strings.HasPrefix(cleanPath, "/assets/") {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 
-		f, openErr := staticDir.Open(cleanPath)
-		if openErr == nil {
-			info, statErr := f.Stat()
-			_ = f.Close()
-			if statErr == nil && !info.IsDir() {
-				fileServer.ServeHTTP(w, r)
-				return
-			}
-		}
+		srw := &spaResponseWriter{ResponseWriter: w}
+		fileServer.ServeHTTP(srw, r)
 
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/"
-		fileServer.ServeHTTP(w, r2)
+		if srw.notFound {
+			w.Header().Del("Cache-Control")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fallback := r.Clone(r.Context())
+			fallback.URL.Path = "/"
+			fileServer.ServeHTTP(w, fallback)
+		}
 	})
 
 	srv := &http.Server{
