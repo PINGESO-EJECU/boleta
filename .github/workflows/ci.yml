@@ -20,9 +20,9 @@ jobs:
       postgres:
         image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
         env:
-          POSTGRES_USER: DB_USER
-          POSTGRES_PASSWORD: DB_PASSWORD
-          POSTGRES_DB: DB_NAME
+          POSTGRES_USER: ${{ secrets.DB_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.DB_NAME }}
         ports:
           - 5432:5432
         options: >-
@@ -44,24 +44,27 @@ jobs:
         run: go run github.com/oasdiff/oasdiff@${OASDIFF_VERSION} validate contracts/openapi.yaml
       - name: Ejecutar pruebas y generar cobertura
         env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/boleta_db?sslmode=disable
+          DATABASE_URL: postgres://${{ secrets.DB_USER }}:${{ secrets.DB_PASSWORD }}@localhost:5432/${{ secrets.DB_NAME }}?sslmode=disable
         run: |
           cd apps/api
           go test -v -coverprofile=../../coverage.out ./...
           cd ../..
           sed -i 's|github.com/kamenrader36/boleta/|apps/api/|g' coverage.out
+      - name: Ejecutar pruebas de frontend y generar cobertura
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @pingeso-ejecu/boleta-web test:coverage
       - name: Analizar boleta en SonarQube Cloud
         uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-
       - name: Verificar Quality Gate
         uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-
   seguridad:
     runs-on: ubuntu-24.04
 

@@ -8,8 +8,10 @@ pre-commit:
     lint:
       run: pnpm exec oxlint --deny-warnings
     go-fmt:
+      root: apps/api/
       glob: "*.go"
-      run: cd apps/api && test -z "$(gofmt -l .)" && go vet ./...
+      run: gofmt -w . && go vet ./...
+      stage_fixed: true
     secretos:
       run: gitleaks protect --staged --redact --no-banner
 

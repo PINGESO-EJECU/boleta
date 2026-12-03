@@ -15,6 +15,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
 WORKDIR /app
 COPY --from=build --chown=nonroot:nonroot /out/boleta /app/boleta
+COPY --chown=nonroot:nonroot contracts/openapi.yaml /app/contracts/openapi.yaml
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/app/boleta"]

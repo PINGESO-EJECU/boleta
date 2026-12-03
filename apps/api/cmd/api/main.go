@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/kamenrader36/boleta/config"      // Hito 2: reemplazar por internal/store con pgxpool
@@ -23,7 +24,12 @@ func setupRouter() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/tareas", controllers.CreateTarea)  // Hito 2: eliminar rutas legacy de tareas
 	mux.HandleFunc("OPTIONS /api/v1/tareas", controllers.GetTareas) // Hito 2: eliminar rutas legacy de tareas
 
-	boletaStore := store.NewMemoryBoletaStore()
+	var boletaStore store.BoletaStore
+	if config.DB != nil {
+		boletaStore = store.NewPostgresBoletaStore(config.DB)
+	} else {
+		boletaStore = store.NewMemoryBoletaStore()
+	}
 	boletaSvc := service.NewBoletaService(boletaStore)
 	boletaHandler := handler.NewBoletaHandler(boletaSvc)
 	boletaHandler.RegistrarRutas(mux) // Hito 2: envolver mux con humago.New(mux, config) y middleware JWT/slog
@@ -45,6 +51,35 @@ func setupRouter() *http.ServeMux {
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ready"))
+	})
+	mux.HandleFunc("GET /api/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		for _, ruta := range []string{"contracts/openapi.yaml", "../../contracts/openapi.yaml"} {
+			if data, err := os.ReadFile(ruta); err == nil {
+				w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		http.Error(w, "contrato OpenAPI no encontrado", http.StatusNotFound)
+	})
+
+	mux.HandleFunc("GET /api/docs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html>
+			<html lang="es">
+				<head>
+  					<meta charset="utf-8" />
+  					<title>API Boletas - Swagger UI</title>
+  					<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+				</head>
+				<body>
+  					<div id="swagger-ui"></div>
+  					<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  					<script>
+    				SwaggerUIBundle({ url: "/api/openapi.yaml", dom_id: "#swagger-ui" });
+  					</script>
+				</body>
+			</html>`))
 	})
 	return mux
 }
