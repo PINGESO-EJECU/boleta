@@ -47,7 +47,7 @@ jobs:
           DATABASE_URL: postgres://${{ secrets.DB_USER }}:${{ secrets.DB_PASSWORD }}@localhost:5432/${{ secrets.DB_NAME }}?sslmode=disable
         run: |
           cd apps/api
-          go test -v -coverprofile=../../coverage.out ./...
+          go test -v -coverpkg=./... -coverprofile=../../coverage.out ./...
           cd ../..
           sed -i 's|github.com/kamenrader36/boleta/|apps/api/|g' coverage.out
       - name: Ejecutar pruebas de frontend y generar cobertura
