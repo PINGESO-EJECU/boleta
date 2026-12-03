@@ -6,8 +6,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -31,29 +32,44 @@ func main() {
 		proxy.ServeHTTP(w, r)
 	})
 
-	const staticDir = "/srv"
-	fileServer := http.FileServer(http.Dir(staticDir))
+	staticDir := http.Dir("/srv")
+	fileServer := http.FileServer(staticDir)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
-		cleanPath := filepath.Clean(r.URL.Path)
+		cleanPath := path.Clean("/" + r.URL.Path)
 		if strings.HasPrefix(cleanPath, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 
-		fullPath := filepath.Join(staticDir, cleanPath)
-		if info, statErr := os.Stat(fullPath); statErr == nil && !info.IsDir() {
-			fileServer.ServeHTTP(w, r)
-			return
+		f, openErr := staticDir.Open(cleanPath)
+		if openErr == nil {
+			info, statErr := f.Stat()
+			_ = f.Close()
+			if statErr == nil && !info.IsDir() {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
 		}
 
-		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/"
+		fileServer.ServeHTTP(w, r2)
 	})
 
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	log.Println("spa-server escuchando en :8080")
-	if err := http.ListenAndServe(":8080", mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
