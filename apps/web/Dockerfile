@@ -13,15 +13,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 COPY apps/web/ ./apps/web/
 RUN pnpm --filter @pingeso-ejecu/boleta-web build
 
-# Etapa 2: Build del spa-server en Go
-FROM --platform=$BUILDPLATFORM golang:1.26.5-alpine3.23@sha256:622e56dbc11a8cfe87cafa2331e9a201877271cbff918af53d3be315f3da88cc AS server-build
+# Etapa 2: Build del spa-server en Go (Go 1.26.11 sin CVEs en stdlib)
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS server-build
 WORKDIR /src
 COPY apps/web/spa-server/main.go ./
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/spa-server ./main.go
 
-# Etapa 3: Runtime Distroless (0 CVEs de sistema operativo, usuario nonroot)
+# Etapa 3: Runtime Distroless
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
 WORKDIR /app
 COPY --from=server-build --chown=nonroot:nonroot /out/spa-server /app/spa-server
