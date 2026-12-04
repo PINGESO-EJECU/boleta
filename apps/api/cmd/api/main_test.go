@@ -41,16 +41,16 @@ func TestReadyz(t *testing.T) {
 	}
 }
 
-func TestRouterRoutes(t *testing.T) {
+func TestRutasLegacyEliminadas(t *testing.T) {
 	mux := setupRouter()
 
-	// Probar OPTIONS en /api/tareas y /api/v1/tareas
-	for _, path := range []string{"/api/tareas", "/api/v1/tareas"} {
-		req := httptest.NewRequest(http.MethodOptions, path, nil)
+	for _, ruta := range []string{"/api/tareas", "/api/v1/tareas"} {
+		req := httptest.NewRequest(http.MethodGet, ruta, nil)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("esperaba status 200 para OPTIONS %s, obtuve %d", path, rec.Code)
+
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("esperaba status 404 para %s, obtuve %d", ruta, rec.Code)
 		}
 	}
 }
