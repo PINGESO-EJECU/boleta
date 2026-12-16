@@ -2,10 +2,12 @@ package handler
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/kamenrader36/boleta/internal/domain"
 	"github.com/kamenrader36/boleta/internal/service"
 	"github.com/kamenrader36/boleta/internal/store"
 )
@@ -63,5 +65,44 @@ func TestBoletaEndpoints(t *testing.T) {
 	mux.ServeHTTP(recAnularConflicto, reqAnularConflicto)
 	if recAnularConflicto.Code != http.StatusConflict {
 		t.Fatalf("esperaba 409 al anular boleta ya anulada, obtuvo %d", recAnularConflicto.Code)
+	}
+}
+func TestListarBoletasPorFolio(t *testing.T) {
+	svc := service.NewBoletaService(store.NewMemoryBoletaStore())
+	h := NewBoletaHandler(svc)
+
+	mux := http.NewServeMux()
+	h.RegistrarRutas(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/boletas?folio=1001", nil)
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("se esperaba 200, se obtuvo %d", rec.Code)
+	}
+
+	var boletas []domain.Boleta
+
+	if err := json.Unmarshal(rec.Body.Bytes(), &boletas); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(boletas) != 1 || boletas[0].Folio != 1001 {
+		t.Fatalf("resultado incorrecto: %+v", boletas)
+	}
+
+	for _, folio := range []string{"abc", "0", "-1", "1.5", ""} {
+		t.Run("folio_invalido_"+folio, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/boletas?folio="+folio, nil)
+			rec := httptest.NewRecorder()
+
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("se esperaba 400, se obtuvo %d", rec.Code)
+			}
+		})
 	}
 }

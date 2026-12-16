@@ -18,9 +18,10 @@ func NewBoletaService(s store.BoletaStore) *BoletaService {
 	return &BoletaService{store: s}
 }
 
-func (s *BoletaService) ListarBoletas(ctx context.Context, estado string) ([]domain.Boleta, error) {
+func (s *BoletaService) ListarBoletas(ctx context.Context, estado string, folio int64) ([]domain.Boleta, error) {
 	estadoLimpio := strings.ToUpper(strings.TrimSpace(estado))
-	return s.store.Listar(ctx, estadoLimpio)
+
+	return s.store.Listar(ctx, estadoLimpio, folio)
 }
 
 func (s *BoletaService) ObtenerBoletaPorID(ctx context.Context, id string) (domain.Boleta, error) {
@@ -48,7 +49,6 @@ func (s *BoletaService) EmitirBoleta(ctx context.Context, req domain.EmitirBolet
 	montoIVA := montoTotal - montoNeto
 
 	nueva := domain.Boleta{
-		ID:           "770e8400-e29b-41d4-a716-446655440999",
 		VentaID:      req.VentaID,
 		RutComprador: req.RutComprador,
 		Estado:       "EMITIDA",

@@ -15,7 +15,7 @@ const (
 
 func TestMemoriaListarSinFiltro(t *testing.T) {
 	s := NewMemoryBoletaStore()
-	res, err := s.Listar(context.Background(), "")
+	res, err := s.Listar(context.Background(), "", 0)
 	if err != nil {
 		t.Fatalf("error inesperado: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestMemoriaListarFiltraPorEstado(t *testing.T) {
 	s := NewMemoryBoletaStore()
 	casos := map[string]int{"EMITIDA": 1, "ANULADA": 1, "INEXISTENTE": 0}
 	for estado, esperado := range casos {
-		res, err := s.Listar(context.Background(), estado)
+		res, err := s.Listar(context.Background(), estado, 0)
 		if err != nil {
 			t.Fatalf("estado %s: %v", estado, err)
 		}
@@ -63,7 +63,7 @@ func TestMemoriaCrearAsignaFolioCorrelativo(t *testing.T) {
 	if b1.Folio != 1003 || b2.Folio != 1004 {
 		t.Errorf("folios esperados 1003 y 1004, obtenidos %d y %d", b1.Folio, b2.Folio)
 	}
-	res, _ := s.Listar(context.Background(), "")
+	res, _ := s.Listar(context.Background(), "", 0)
 	if len(res) != 4 {
 		t.Errorf("se esperaban 4 boletas, hubo %d", len(res))
 	}

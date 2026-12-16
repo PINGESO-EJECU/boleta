@@ -18,20 +18,16 @@ func NewPostgresBoletaStore(db *sql.DB) *PostgresBoletaStore {
 	return &PostgresBoletaStore{db: db}
 }
 
-func (s *PostgresBoletaStore) Listar(ctx context.Context, estado string) ([]domain.Boleta, error) {
+func (s *PostgresBoletaStore) Listar(ctx context.Context, estado string, folio int64) ([]domain.Boleta, error) {
 	query := `
-		SELECT id::text, folio, venta_id::text, COALESCE(rut_comprador, ''), estado,
-		       monto_neto, monto_iva, monto_total, fecha_emision, fecha_anulacion, motivo_anulacion
-		FROM boletas`
-	args := make([]any, 0, 1)
+        SELECT id::text, folio, venta_id::text, COALESCE(rut_comprador, ''), estado,
+               monto_neto, monto_iva, monto_total, fecha_emision, fecha_anulacion, motivo_anulacion
+        FROM boletas
+        WHERE ($1::text = '' OR estado = $1)
+          AND ($2::bigint = 0 OR folio = $2)
+        ORDER BY folio DESC`
 
-	if estado != "" {
-		query += " WHERE estado = $1"
-		args = append(args, estado)
-	}
-	query += " ORDER BY folio DESC"
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, query, estado, folio)
 	if err != nil {
 		return nil, fmt.Errorf("listar boletas: %w", err)
 	}

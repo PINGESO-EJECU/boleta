@@ -16,7 +16,7 @@ var DB *sql.DB
 func ConnectDB() {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		databaseURL = "postgres://postgres:postgres@localhost:5432/tareas_db?sslmode=disable"
+		log.Fatal("DATABASE_URL no está definida")
 	}
 
 	var err error
@@ -36,34 +36,5 @@ func ConnectDB() {
 		log.Printf("Aviso: No se pudo conectar a PostgreSQL aún (%v). Se reintentará en cada consulta.", err)
 	} else {
 		fmt.Println("Conectado exitosamente a PostgreSQL!")
-		initSchema()
-	}
-}
-
-func initSchema() {
-	query := `
-	CREATE TABLE IF NOT EXISTS tareas (
-		id VARCHAR(36) PRIMARY KEY,
-		titulo VARCHAR(255) NOT NULL,
-		estado VARCHAR(50) NOT NULL DEFAULT 'pendiente',
-		fecha_creacion TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-	);`
-
-	_, err := DB.Exec(query)
-	if err != nil {
-		log.Printf("Aviso al inicializar esquema: %v", err)
-		return
-	}
-
-	// Insertar datos de demo si la tabla está vacía
-	var count int
-	_ = DB.QueryRow("SELECT COUNT(*) FROM tareas").Scan(&count)
-	if count == 0 {
-		_, _ = DB.Exec(`
-			INSERT INTO tareas (id, titulo, estado) VALUES
-			('1', 'Configurar contenedores Docker y PostgreSQL', 'completado'),
-			('2', 'Configurar pipeline de CI y SonarQube', 'en_progreso'),
-			('3', 'Implementar pruebas de integración', 'pendiente');
-		`)
 	}
 }

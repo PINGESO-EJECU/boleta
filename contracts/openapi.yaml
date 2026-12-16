@@ -88,6 +88,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Boleta"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
         "500":
           $ref: "#/components/responses/ErrorInterno"
 

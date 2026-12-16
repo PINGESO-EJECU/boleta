@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 	"sync"
 
 	"github.com/kamenrader36/boleta/internal/domain"
@@ -9,7 +11,7 @@ import (
 
 // BoletaStore define el contrato de persistencia (en Hito 2 se implementa con PostgreSQL/sqlc).
 type BoletaStore interface {
-	Listar(ctx context.Context, estado string) ([]domain.Boleta, error)
+	Listar(ctx context.Context, estado string, folio int64) ([]domain.Boleta, error)
 	ObtenerPorID(ctx context.Context, id string) (domain.Boleta, error)
 	Crear(ctx context.Context, boleta domain.Boleta) (domain.Boleta, error)
 	Anular(ctx context.Context, id, motivo, fechaAnulacion string) (domain.Boleta, error)
@@ -74,22 +76,24 @@ func NewMemoryBoletaStore() *MemoryBoletaStore {
 	}
 }
 
-func (s *MemoryBoletaStore) Listar(_ context.Context, estado string) ([]domain.Boleta, error) {
+func (s *MemoryBoletaStore) Listar(_ context.Context, estado string, folio int64) ([]domain.Boleta, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if estado == "" {
-		res := make([]domain.Boleta, len(s.boletas))
-		copy(res, s.boletas)
-		return res, nil
+	filtradas := make([]domain.Boleta, 0)
+
+	for _, b := range s.boletas {
+		if estado != "" && b.Estado != estado {
+			continue
+		}
+
+		if folio != 0 && b.Folio != folio {
+			continue
+		}
+
+		filtradas = append(filtradas, b)
 	}
 
-	filtradas := make([]domain.Boleta, 0)
-	for _, b := range s.boletas {
-		if b.Estado == estado {
-			filtradas = append(filtradas, b)
-		}
-	}
 	return filtradas, nil
 }
 
@@ -109,9 +113,30 @@ func (s *MemoryBoletaStore) Crear(_ context.Context, boleta domain.Boleta) (doma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if boleta.ID == "" {
+		var id [16]byte
+
+		if _, err := rand.Read(id[:]); err != nil {
+			return domain.Boleta{}, err
+		}
+
+		id[6] = (id[6] & 0x0f) | 0x40
+		id[8] = (id[8] & 0x3f) | 0x80
+
+		boleta.ID = fmt.Sprintf(
+			"%x-%x-%x-%x-%x",
+			id[0:4],
+			id[4:6],
+			id[6:8],
+			id[8:10],
+			id[10:16],
+		)
+	}
+
 	s.ultimoFolio++
 	boleta.Folio = s.ultimoFolio
 	s.boletas = append(s.boletas, boleta)
+
 	return boleta, nil
 }
 

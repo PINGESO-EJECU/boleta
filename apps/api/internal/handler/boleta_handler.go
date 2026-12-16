@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/kamenrader36/boleta/internal/domain"
@@ -39,7 +40,26 @@ func responderProblema(w http.ResponseWriter, status int, title, detail, instanc
 
 func (h *BoletaHandler) ListarBoletas(w http.ResponseWriter, r *http.Request) {
 	estado := r.URL.Query().Get("estado")
-	boletas, err := h.service.ListarBoletas(r.Context(), estado)
+	var folio int64
+
+	if r.URL.Query().Has("folio") {
+		valor, err := strconv.ParseInt(r.URL.Query().Get("folio"), 10, 64)
+
+		if err != nil || valor <= 0 {
+			responderProblema(
+				w,
+				http.StatusBadRequest,
+				"Bad Request",
+				"El folio debe ser un número entero mayor a 0.",
+				r.URL.Path,
+			)
+			return
+		}
+
+		folio = valor
+	}
+
+	boletas, err := h.service.ListarBoletas(r.Context(), estado, folio)
 	if err != nil {
 		responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al listar boletas.", r.URL.Path)
 		return
