@@ -133,17 +133,54 @@ func TestMiddlewareSinSesionDevuelve401(t *testing.T) {
 	}
 }
 
-func TestMiddlewareModoLocalYRutasSinPermiso(t *testing.T) {
-	siguiente := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+func TestMiddlewareSinVerificadorRechazaOperaciones(t *testing.T) {
+	siguiente := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("una solicitud sin autenticación no debe llegar al handler")
+		w.WriteHeader(http.StatusOK)
+	})
 
-	rec := httptest.NewRecorder()
-	Middleware(nil)(siguiente).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/boletas", nil))
-	if rec.Code != http.StatusOK {
-		t.Errorf("sin verificador debía pasar, obtenido %d", rec.Code)
+	casos := []struct {
+		metodo string
+		ruta   string
+	}{
+		{http.MethodGet, "/api/boletas"},
+		{http.MethodHead, "/api/boletas"},
+		{http.MethodPost, "/api/boletas"},
+		{http.MethodGet, "/api/boletas/abc"},
+		{http.MethodHead, "/api/boletas/abc"},
+		{http.MethodPost, "/api/boletas/abc/anulacion"},
 	}
 
-	rec = httptest.NewRecorder()
-	Middleware(verificadorConError{})(siguiente).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/otra-ruta", nil))
+	for _, caso := range casos {
+		t.Run(caso.metodo+" "+caso.ruta, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(caso.metodo, caso.ruta, nil)
+
+			Middleware(nil)(siguiente).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("se esperaba 401, obtenido %d", rec.Code)
+			}
+
+			if rec.Header().Get("Content-Type") != "application/problem+json" {
+				t.Error("se esperaba una respuesta RFC 9457")
+			}
+		})
+	}
+}
+
+func TestMiddlewareRutasSinPermiso(t *testing.T) {
+	siguiente := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	rec := httptest.NewRecorder()
+
+	Middleware(verificadorConError{})(siguiente).ServeHTTP(
+		rec,
+		httptest.NewRequest(http.MethodGet, "/api/otra-ruta", nil),
+	)
+
 	if rec.Code != http.StatusOK {
 		t.Errorf("ruta sin permiso declarado debía pasar, obtenido %d", rec.Code)
 	}
@@ -161,5 +198,23 @@ func TestPermisoRequeridoPorRuta(t *testing.T) {
 		if got := permisoRequerido(c.metodo, c.ruta); got != c.esperado {
 			t.Errorf("%s %s: esperado %q, obtenido %q", c.metodo, c.ruta, c.esperado, got)
 		}
+	}
+}
+func TestMiddlewareSaludSinVerificador(t *testing.T) {
+	siguiente := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	for _, ruta := range []string{"/healthz", "/readyz"} {
+		t.Run(ruta, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, ruta, nil)
+
+			Middleware(nil)(siguiente).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Errorf("se esperaba 200, obtenido %d", rec.Code)
+			}
+		})
 	}
 }

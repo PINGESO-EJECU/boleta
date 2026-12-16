@@ -72,9 +72,9 @@ func (v *jwksVerificador) Verificar(r *http.Request) (*Claims, error) {
 
 func permisoRequerido(method, ruta string) string {
 	switch {
-	case method == http.MethodGet && ruta == "/api/boletas":
+	case (method == http.MethodGet || method == http.MethodHead) && ruta == "/api/boletas":
 		return "boletas:consultar"
-	case method == http.MethodGet && strings.HasPrefix(ruta, "/api/boletas/"):
+	case (method == http.MethodGet || method == http.MethodHead) && strings.HasPrefix(ruta, "/api/boletas/"):
 		return "boletas:consultar"
 	case method == http.MethodPost && ruta == "/api/boletas":
 		return "boletas:emitir"
@@ -118,9 +118,12 @@ func Middleware(verificador Verificador) func(http.Handler) http.Handler {
 			}
 
 			if verificador == nil {
-				// Modo local/test: sin AUTH_JWKS_URL la API no bloquea.
-				// En producción la variable es obligatoria y este caso no debe ocurrir.
-				next.ServeHTTP(registrado, r)
+				problema(
+					registrado,
+					http.StatusUnauthorized,
+					"No autenticado",
+					"Sesión inválida o ausente",
+				)
 				return
 			}
 
