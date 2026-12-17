@@ -73,7 +73,7 @@ func TestMemoriaAnularFlujoCompleto(t *testing.T) {
 	s := NewMemoryBoletaStore()
 	ctx := context.Background()
 
-	b, err := s.Anular(ctx, idEmitida, "error de digitación", "2026-12-04T10:00:00-03:00")
+	b, err := s.Anular(ctx, idEmitida, "error de digitación", "2026-12-04T10:00:00-03:00", "usuario-prueba")
 	if err != nil {
 		t.Fatalf("error inesperado: %v", err)
 	}
@@ -81,13 +81,13 @@ func TestMemoriaAnularFlujoCompleto(t *testing.T) {
 		t.Errorf("la boleta no quedó anulada correctamente: %+v", b)
 	}
 
-	if _, err = s.Anular(ctx, idEmitida, "otro", "2026-12-04T11:00:00-03:00"); !errors.Is(err, domain.ErrYaAnulada) {
+	if _, err = s.Anular(ctx, idEmitida, "otro", "2026-12-04T11:00:00-03:00", "usuario-prueba"); !errors.Is(err, domain.ErrYaAnulada) {
 		t.Errorf("se esperaba ErrYaAnulada, obtenido %v", err)
 	}
-	if _, err = s.Anular(ctx, idAnulada, "otro", "2026-12-04T11:00:00-03:00"); !errors.Is(err, domain.ErrYaAnulada) {
+	if _, err = s.Anular(ctx, idAnulada, "otro", "2026-12-04T11:00:00-03:00", "usuario-prueba"); !errors.Is(err, domain.ErrYaAnulada) {
 		t.Errorf("la boleta sembrada ya anulada debía dar ErrYaAnulada, obtenido %v", err)
 	}
-	if _, err = s.Anular(ctx, "no-existe", "x", "2026-12-04T11:00:00-03:00"); !errors.Is(err, domain.ErrNoEncontrada) {
+	if _, err = s.Anular(ctx, "no-existe", "x", "2026-12-04T11:00:00-03:00", "usuario-prueba"); !errors.Is(err, domain.ErrNoEncontrada) {
 		t.Errorf("se esperaba ErrNoEncontrada, obtenido %v", err)
 	}
 }

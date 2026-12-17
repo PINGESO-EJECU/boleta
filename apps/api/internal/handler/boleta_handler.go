@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kamenrader36/boleta/internal/auth"
 	"github.com/kamenrader36/boleta/internal/domain"
 	"github.com/kamenrader36/boleta/internal/service"
 )
@@ -71,24 +72,82 @@ func (h *BoletaHandler) ListarBoletas(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BoletaHandler) EmitirBoleta(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
-		responderProblema(w, http.StatusBadRequest, "Bad Request", "El header Idempotency-Key es obligatorio para emitir una boleta.", r.URL.Path)
+	usuarioID, autenticado := auth.UsuarioID(r.Context())
+
+	if !autenticado {
+		responderProblema(
+			w,
+			http.StatusUnauthorized,
+			"Unauthorized",
+			"Sesión inválida o ausente.",
+			r.URL.Path,
+		)
+		return
+	}
+
+	clave := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+
+	if !service.ClaveIdempotenciaValida(clave) {
+		responderProblema(
+			w,
+			http.StatusBadRequest,
+			"Bad Request",
+			"El header Idempotency-Key es obligatorio y debe ser un UUID válido.",
+			r.URL.Path,
+		)
 		return
 	}
 
 	var req domain.EmitirBoletaRequest
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		responderProblema(w, http.StatusBadRequest, "Bad Request", "Payload JSON inválido.", r.URL.Path)
+		responderProblema(
+			w,
+			http.StatusBadRequest,
+			"Bad Request",
+			"Payload JSON inválido.",
+			r.URL.Path,
+		)
 		return
 	}
 
-	nueva, err := h.service.EmitirBoleta(r.Context(), req)
+	nueva, err := h.service.EmitirBoletaIdempotente(
+		r.Context(),
+		req,
+		clave,
+		usuarioID,
+	)
+
 	if err != nil {
-		if errors.Is(err, domain.ErrValidacion) {
-			responderProblema(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
-			return
+		switch {
+		case errors.Is(err, domain.ErrConflictoIdempotencia):
+			responderProblema(
+				w,
+				http.StatusConflict,
+				"Conflict",
+				"La clave de idempotencia ya fue utilizada para otra solicitud.",
+				r.URL.Path,
+			)
+
+		case errors.Is(err, domain.ErrValidacion):
+			responderProblema(
+				w,
+				http.StatusUnprocessableEntity,
+				"Unprocessable Entity",
+				err.Error(),
+				r.URL.Path,
+			)
+
+		default:
+			responderProblema(
+				w,
+				http.StatusInternalServerError,
+				"Internal Server Error",
+				"Error interno al emitir boleta.",
+				r.URL.Path,
+			)
 		}
-		responderProblema(w, http.StatusInternalServerError, "Internal Server Error", "Error interno al emitir boleta.", r.URL.Path)
+
 		return
 	}
 
@@ -115,6 +174,19 @@ func (h *BoletaHandler) ObtenerBoletaPorID(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *BoletaHandler) AnularBoleta(w http.ResponseWriter, r *http.Request) {
+	usuarioID, autenticado := auth.UsuarioID(r.Context())
+
+	if !autenticado {
+		responderProblema(
+			w,
+			http.StatusUnauthorized,
+			"Unauthorized",
+			"Sesión inválida o ausente.",
+			r.URL.Path,
+		)
+		return
+	}
+
 	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
 		responderProblema(w, http.StatusBadRequest, "Bad Request", "El header Idempotency-Key es obligatorio para anular una boleta y devolver stock.", r.URL.Path)
 		return
@@ -127,7 +199,7 @@ func (h *BoletaHandler) AnularBoleta(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := r.PathValue("id")
-	resp, err := h.service.AnularBoleta(r.Context(), id, req)
+	resp, err := h.service.AnularBoleta(r.Context(), id, req, usuarioID)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrValidacion):

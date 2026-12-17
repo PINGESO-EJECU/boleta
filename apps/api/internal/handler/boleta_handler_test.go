@@ -7,10 +7,24 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/kamenrader36/boleta/internal/auth"
 	"github.com/kamenrader36/boleta/internal/domain"
 	"github.com/kamenrader36/boleta/internal/service"
 	"github.com/kamenrader36/boleta/internal/store"
 )
+
+type verificadorPrueba struct{}
+
+func (verificadorPrueba) Verificar(_ *http.Request) (*auth.Claims, error) {
+	return &auth.Claims{
+		Sub: "usuario-prueba",
+		Permisos: []string{
+			"boletas:consultar",
+			"boletas:emitir",
+			"boletas:anular",
+		},
+	}, nil
+}
 
 func TestBoletaEndpoints(t *testing.T) {
 	boletaStore := store.NewMemoryBoletaStore()
@@ -19,6 +33,7 @@ func TestBoletaEndpoints(t *testing.T) {
 
 	mux := http.NewServeMux()
 	boletaHandler.RegistrarRutas(mux)
+	router := auth.Middleware(verificadorPrueba{})(mux)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/boletas?estado=EMITIDA", nil)
 	rec := httptest.NewRecorder()
@@ -30,22 +45,52 @@ func TestBoletaEndpoints(t *testing.T) {
 	bodyEmitir := []byte(`{"venta_id":"123e4567-e89b-12d3-a456-426614174000","rut_comprador":"12345678-5","items":[{"producto_id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","nombre_producto":"Item","cantidad":2,"precio_unitario":10000}]}`)
 	reqSinKey := httptest.NewRequest(http.MethodPost, "/api/boletas", bytes.NewReader(bodyEmitir))
 	recSinKey := httptest.NewRecorder()
-	mux.ServeHTTP(recSinKey, reqSinKey)
+	router.ServeHTTP(recSinKey, reqSinKey)
 	if recSinKey.Code != http.StatusBadRequest {
 		t.Fatalf("esperaba 400 sin Idempotency-Key, obtuvo %d", recSinKey.Code)
 	}
 
 	reqConKey := httptest.NewRequest(http.MethodPost, "/api/boletas", bytes.NewReader(bodyEmitir))
-	reqConKey.Header.Set("Idempotency-Key", "test-idem-1")
+	reqConKey.Header.Set(
+		"Idempotency-Key",
+		"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+	)
 	recConKey := httptest.NewRecorder()
-	mux.ServeHTTP(recConKey, reqConKey)
+	router.ServeHTTP(recConKey, reqConKey)
 	if recConKey.Code != http.StatusCreated {
 		t.Fatalf("esperaba 201 al emitir boleta, obtuvo %d", recConKey.Code)
 	}
 
+	reqReintento := httptest.NewRequest(
+		http.MethodPost,
+		"/api/boletas",
+		bytes.NewReader(bodyEmitir),
+	)
+
+	reqReintento.Header.Set(
+		"Idempotency-Key",
+		"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+	)
+
+	recReintento := httptest.NewRecorder()
+	router.ServeHTTP(recReintento, reqReintento)
+
+	if recReintento.Code != http.StatusCreated {
+		t.Fatalf(
+			"esperaba 201 en reintento, obtuvo %d",
+			recReintento.Code,
+		)
+	}
+
+	if recConKey.Body.String() != recReintento.Body.String() {
+		t.Fatal("el reintento devolvió una respuesta diferente")
+	}
+
+	t.Log("Reintento HTTP: misma boleta y misma respuesta")
+
 	reqDetalle := httptest.NewRequest(http.MethodGet, "/api/boletas/550e8400-e29b-41d4-a716-446655440000", nil)
 	recDetalle := httptest.NewRecorder()
-	mux.ServeHTTP(recDetalle, reqDetalle)
+	router.ServeHTTP(recDetalle, reqDetalle)
 	if recDetalle.Code != http.StatusOK {
 		t.Fatalf("esperaba 200 en obtener boleta, obtuvo %d", recDetalle.Code)
 	}
@@ -54,7 +99,7 @@ func TestBoletaEndpoints(t *testing.T) {
 	reqAnular := httptest.NewRequest(http.MethodPost, "/api/boletas/550e8400-e29b-41d4-a716-446655440000/anulacion", bytes.NewReader(bodyAnular))
 	reqAnular.Header.Set("Idempotency-Key", "test-idem-2")
 	recAnular := httptest.NewRecorder()
-	mux.ServeHTTP(recAnular, reqAnular)
+	router.ServeHTTP(recAnular, reqAnular)
 	if recAnular.Code != http.StatusOK {
 		t.Fatalf("esperaba 200 al anular boleta, obtuvo %d", recAnular.Code)
 	}
@@ -62,7 +107,7 @@ func TestBoletaEndpoints(t *testing.T) {
 	reqAnularConflicto := httptest.NewRequest(http.MethodPost, "/api/boletas/660e8400-e29b-41d4-a716-446655440111/anulacion", bytes.NewReader(bodyAnular))
 	reqAnularConflicto.Header.Set("Idempotency-Key", "test-idem-3")
 	recAnularConflicto := httptest.NewRecorder()
-	mux.ServeHTTP(recAnularConflicto, reqAnularConflicto)
+	router.ServeHTTP(recAnularConflicto, reqAnularConflicto)
 	if recAnularConflicto.Code != http.StatusConflict {
 		t.Fatalf("esperaba 409 al anular boleta ya anulada, obtuvo %d", recAnularConflicto.Code)
 	}

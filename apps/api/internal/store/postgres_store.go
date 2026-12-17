@@ -14,6 +14,11 @@ type PostgresBoletaStore struct {
 	db *sql.DB
 }
 
+type consultorSQL interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func NewPostgresBoletaStore(db *sql.DB) *PostgresBoletaStore {
 	return &PostgresBoletaStore{db: db}
 }
@@ -57,13 +62,17 @@ func (s *PostgresBoletaStore) Listar(ctx context.Context, estado string, folio i
 }
 
 func (s *PostgresBoletaStore) ObtenerPorID(ctx context.Context, id string) (domain.Boleta, error) {
+	return s.obtenerPorIDConConsultor(ctx, s.db, id)
+}
+
+func (s *PostgresBoletaStore) obtenerPorIDConConsultor(ctx context.Context, consultor consultorSQL, id string) (domain.Boleta, error) {
 	query := `
 		SELECT id::text, folio, venta_id::text, COALESCE(rut_comprador, ''), estado,
 		       monto_neto, monto_iva, monto_total, fecha_emision, fecha_anulacion, motivo_anulacion
 		FROM boletas
 		WHERE id = $1::uuid`
 
-	b, err := escanearBoleta(s.db.QueryRowContext(ctx, query, id))
+	b, err := escanearBoleta(consultor.QueryRowContext(ctx, query, id))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Boleta{}, domain.ErrNoEncontrada
@@ -71,11 +80,13 @@ func (s *PostgresBoletaStore) ObtenerPorID(ctx context.Context, id string) (doma
 		return domain.Boleta{}, fmt.Errorf("obtener boleta %s: %w", id, err)
 	}
 
-	items, err := s.listarItems(ctx, b.ID)
+	items, err := s.listarItemsConConsultor(ctx, consultor, b.ID)
 	if err != nil {
 		return domain.Boleta{}, err
 	}
+
 	b.Items = items
+
 	return b, nil
 }
 
@@ -86,8 +97,22 @@ func (s *PostgresBoletaStore) Crear(ctx context.Context, boleta domain.Boleta) (
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	creada, err := s.crearEnTransaccion(ctx, tx, boleta)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Boleta{}, fmt.Errorf("confirmar transacción: %w", err)
+	}
+
+	return creada, nil
+}
+
+func (s *PostgresBoletaStore) crearEnTransaccion(ctx context.Context, tx *sql.Tx, boleta domain.Boleta) (domain.Boleta, error) {
 	var fechaEmision time.Time
-	err = tx.QueryRowContext(ctx, `
+
+	err := tx.QueryRowContext(ctx, `
 		INSERT INTO boletas (id, venta_id, rut_comprador, estado, monto_neto, monto_iva, monto_total)
 		VALUES (
 			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()),
@@ -105,13 +130,15 @@ func (s *PostgresBoletaStore) Crear(ctx context.Context, boleta domain.Boleta) (
 		boleta.MontoIVA,
 		boleta.MontoTotal,
 	).Scan(&boleta.ID, &boleta.Folio, &boleta.Estado, &fechaEmision)
+
 	if err != nil {
 		return domain.Boleta{}, fmt.Errorf("insertar boleta: %w", err)
 	}
+
 	boleta.FechaEmision = fechaEmision.Format(time.RFC3339)
 
 	for _, item := range boleta.Items {
-		_, err = tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO boleta_items (boleta_id, producto_id, nombre_producto, cantidad, precio_unitario, subtotal)
 			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
 			boleta.ID,
@@ -121,32 +148,65 @@ func (s *PostgresBoletaStore) Crear(ctx context.Context, boleta domain.Boleta) (
 			item.PrecioUnitario,
 			item.Subtotal,
 		)
+
 		if err != nil {
 			return domain.Boleta{}, fmt.Errorf("insertar item de boleta: %w", err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return domain.Boleta{}, fmt.Errorf("confirmar transacción: %w", err)
-	}
 	return boleta, nil
 }
 
-func (s *PostgresBoletaStore) Anular(ctx context.Context, id, motivo, fechaAnulacion string) (domain.Boleta, error) {
+func (s *PostgresBoletaStore) Anular(ctx context.Context, id, motivo, fechaAnulacion, usuarioID string) (domain.Boleta, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Boleta{}, fmt.Errorf("iniciar transacción anulación: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	anulada, err := s.anularEnTransaccion(ctx, tx, id, motivo, fechaAnulacion)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
+	err = registrarAuditoria(
+		ctx,
+		tx,
+		anulada.ID,
+		usuarioID,
+		"ANULAR",
+		"EMITIDA",
+		anulada.Estado,
+	)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Boleta{}, fmt.Errorf("confirmar anulación: %w", err)
+	}
+
+	return anulada, nil
+}
+
+func (s *PostgresBoletaStore) anularEnTransaccion(ctx context.Context, tx *sql.Tx, id, motivo, fechaAnulacion string) (domain.Boleta, error) {
 	var estadoActual string
-	err = tx.QueryRowContext(ctx, `SELECT estado FROM boletas WHERE id = $1::uuid FOR UPDATE`, id).Scan(&estadoActual)
+
+	err := tx.QueryRowContext(ctx, `
+		SELECT estado
+		FROM boletas
+		WHERE id = $1::uuid
+		FOR UPDATE`,
+		id,
+	).Scan(&estadoActual)
+
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Boleta{}, domain.ErrNoEncontrada
 		}
 		return domain.Boleta{}, fmt.Errorf("consultar estado de boleta: %w", err)
 	}
+
 	if estadoActual == "ANULADA" {
 		return domain.Boleta{}, domain.ErrYaAnulada
 	}
@@ -159,39 +219,53 @@ func (s *PostgresBoletaStore) Anular(ctx context.Context, id, motivo, fechaAnula
 		WHERE id = $1::uuid`,
 		id, motivo, fechaAnulacion,
 	)
+
 	if err != nil {
 		return domain.Boleta{}, fmt.Errorf("actualizar anulación: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return domain.Boleta{}, fmt.Errorf("confirmar anulación: %w", err)
-	}
-	return s.ObtenerPorID(ctx, id)
+	return s.obtenerPorIDConConsultor(ctx, tx, id)
 }
 
 func (s *PostgresBoletaStore) listarItems(ctx context.Context, boletaID string) ([]domain.ItemBoleta, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return s.listarItemsConConsultor(ctx, s.db, boletaID)
+}
+
+func (s *PostgresBoletaStore) listarItemsConConsultor(ctx context.Context, consultor consultorSQL, boletaID string) ([]domain.ItemBoleta, error) {
+	rows, err := consultor.QueryContext(ctx, `
 		SELECT producto_id::text, nombre_producto, cantidad, precio_unitario, subtotal
 		FROM boleta_items
 		WHERE boleta_id = $1::uuid`,
 		boletaID,
 	)
+
 	if err != nil {
 		return nil, fmt.Errorf("listar items de boleta %s: %w", boletaID, err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	items := make([]domain.ItemBoleta, 0)
+
 	for rows.Next() {
 		var it domain.ItemBoleta
-		if err := rows.Scan(&it.ProductoID, &it.NombreProducto, &it.Cantidad, &it.PrecioUnitario, &it.Subtotal); err != nil {
+
+		if err := rows.Scan(
+			&it.ProductoID,
+			&it.NombreProducto,
+			&it.Cantidad,
+			&it.PrecioUnitario,
+			&it.Subtotal,
+		); err != nil {
 			return nil, fmt.Errorf("escanear item: %w", err)
 		}
+
 		items = append(items, it)
 	}
+
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterar items: %w", err)
 	}
+
 	return items, nil
 }
 

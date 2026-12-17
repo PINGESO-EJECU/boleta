@@ -151,11 +151,13 @@ paths:
       operationId: anularBoleta
       tags:
         - Boletas
-      summary: Anula una boleta emitida y solicita la devolución de stock
+      summary: Anula una boleta emitida
       description: >-
-        Cambia el estado de la boleta a ANULADA y ejecuta la devolución de stock
-        en el microservicio de Inventario/Stock. Solo se confirma si el servicio
-        de Stock confirma la operación. Requiere Idempotency-Key.
+        Cambia el estado de la boleta a ANULADA mediante una
+        transacción en PostgreSQL, impidiendo anulaciones
+        concurrentes duplicadas y registrando la auditoría.
+        Requiere Idempotency-Key. La devolución de stock
+        permanece pendiente de integración.
       parameters:
         - $ref: "#/components/parameters/BoletaId"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -168,7 +170,7 @@ paths:
               $ref: "#/components/schemas/AnularBoletaRequest"
       responses:
         "200":
-          description: Boleta anulada y stock devuelto exitosamente
+          description: Boleta anulada exitosamente
           content:
             application/json:
               schema:
@@ -385,8 +387,8 @@ components:
           $ref: "#/components/schemas/Boleta"
         stock_devuelto:
           type: boolean
-          description: Confirma que el microservicio de Stock reintegró las unidades exitosamente
-          example: true
+          description: Indica si se confirmó la devolución de stock.
+          example: false
         referencia_devolucion_stock:
           type: string
           format: uuid

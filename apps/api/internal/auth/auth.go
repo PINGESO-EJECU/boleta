@@ -148,6 +148,16 @@ func Middleware(verificador Verificador) func(http.Handler) http.Handler {
 
 type claimsKey struct{}
 
+func UsuarioID(ctx context.Context) (string, bool) {
+	claims, ok := ctx.Value(claimsKey{}).(*Claims)
+
+	if !ok || claims == nil || strings.TrimSpace(claims.Sub) == "" {
+		return "", false
+	}
+
+	return claims.Sub, true
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	estado int

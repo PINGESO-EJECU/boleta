@@ -87,28 +87,29 @@ func TestServicioEmitirValida(t *testing.T) {
 }
 
 func TestServicioAnularFlujo(t *testing.T) {
+	usuarioID := "usuario-prueba"
 	svc := nuevoServicio()
 	ctx := context.Background()
 
-	_, err := svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "abc"})
+	_, err := svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "abc"}, usuarioID)
 	if !errors.Is(err, domain.ErrValidacion) {
 		t.Errorf("motivo corto: se esperaba ErrValidacion, obtenido %v", err)
 	}
 
-	resp, err := svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "  error de digitación  "})
+	resp, err := svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "  error de digitación  "}, "usuario-prueba")
 	if err != nil {
 		t.Fatalf("error inesperado: %v", err)
 	}
-	if resp.Boleta.Estado != "ANULADA" || !resp.StockDevuelto || resp.FechaAnulacion == "" {
+	if resp.Boleta.Estado != "ANULADA" || resp.StockDevuelto || resp.FechaAnulacion == "" {
 		t.Errorf("respuesta incorrecta: %+v", resp)
 	}
 
-	_, err = svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "segundo intento"})
+	_, err = svc.AnularBoleta(ctx, idEmitida, domain.AnularBoletaRequest{Motivo: "segundo intento"}, usuarioID)
 	if !errors.Is(err, domain.ErrYaAnulada) {
 		t.Errorf("se esperaba ErrYaAnulada, obtenido %v", err)
 	}
 
-	_, err = svc.AnularBoleta(ctx, "no-existe", domain.AnularBoletaRequest{Motivo: "motivo válido"})
+	_, err = svc.AnularBoleta(ctx, "no-existe", domain.AnularBoletaRequest{Motivo: "motivo válido"}, usuarioID)
 	if !errors.Is(err, domain.ErrNoEncontrada) {
 		t.Errorf("se esperaba ErrNoEncontrada, obtenido %v", err)
 	}

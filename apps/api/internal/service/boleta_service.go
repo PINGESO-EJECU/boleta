@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,7 +32,7 @@ func (s *BoletaService) ObtenerBoletaPorID(ctx context.Context, id string) (doma
 	return s.store.ObtenerPorID(ctx, id)
 }
 
-func (s *BoletaService) EmitirBoleta(ctx context.Context, req domain.EmitirBoletaRequest) (domain.Boleta, error) {
+func prepararEmision(req domain.EmitirBoletaRequest) (domain.Boleta, error) {
 	if strings.TrimSpace(req.VentaID) == "" || len(req.Items) == 0 {
 		return domain.Boleta{}, fmt.Errorf("%w: Se requiere venta_id y al menos un ítem válido.", domain.ErrValidacion)
 	}
@@ -59,25 +63,93 @@ func (s *BoletaService) EmitirBoleta(ctx context.Context, req domain.EmitirBolet
 		Items:        itemsCalculados,
 	}
 
+	return nueva, nil
+}
+
+func (s *BoletaService) EmitirBoleta(
+	ctx context.Context,
+	req domain.EmitirBoletaRequest,
+) (domain.Boleta, error) {
+	nueva, err := prepararEmision(req)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
 	return s.store.Crear(ctx, nueva)
 }
 
-func (s *BoletaService) AnularBoleta(ctx context.Context, id string, req domain.AnularBoletaRequest) (domain.AnularBoletaResponse, error) {
+var formatoClaveIdempotencia = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
+)
+
+func ClaveIdempotenciaValida(clave string) bool {
+	return formatoClaveIdempotencia.MatchString(
+		strings.TrimSpace(clave),
+	)
+}
+
+func (s *BoletaService) EmitirBoletaIdempotente(
+	ctx context.Context,
+	req domain.EmitirBoletaRequest,
+	clave string,
+	usuarioID string,
+) (domain.Boleta, error) {
+	clave = strings.ToLower(strings.TrimSpace(clave))
+
+	if !ClaveIdempotenciaValida(clave) {
+		return domain.Boleta{}, fmt.Errorf(
+			"%w: Idempotency-Key debe ser un UUID válido.",
+			domain.ErrValidacion,
+		)
+	}
+
+	if strings.TrimSpace(usuarioID) == "" {
+		return domain.Boleta{}, fmt.Errorf(
+			"%w: Se requiere un usuario autenticado.",
+			domain.ErrValidacion,
+		)
+	}
+
+	nueva, err := prepararEmision(req)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
+	solicitudJSON, err := json.Marshal(req)
+	if err != nil {
+		return domain.Boleta{}, fmt.Errorf(
+			"serializar solicitud: %w", err,
+		)
+	}
+
+	hash := sha256.Sum256(solicitudJSON)
+	solicitudHash := hex.EncodeToString(hash[:])
+
+	return s.store.CrearIdempotente(
+		ctx, nueva, clave, usuarioID, solicitudHash,
+	)
+}
+
+func (s *BoletaService) AnularBoleta(ctx context.Context, id string, req domain.AnularBoletaRequest, usuarioID string) (domain.AnularBoletaResponse, error) {
+	if strings.TrimSpace(usuarioID) == "" {
+		return domain.AnularBoletaResponse{}, fmt.Errorf("%w: Usuario inválido.", domain.ErrValidacion)
+	}
+
 	motivo := strings.TrimSpace(req.Motivo)
 	if len(motivo) < 5 {
 		return domain.AnularBoletaResponse{}, fmt.Errorf("%w: Debe indicar un motivo de anulación de al menos 5 caracteres.", domain.ErrValidacion)
 	}
 
 	ahora := time.Now().Format(time.RFC3339)
-	boletaAnulada, err := s.store.Anular(ctx, id, motivo, ahora)
+
+	boletaAnulada, err := s.store.Anular(ctx, id, motivo, ahora, usuarioID)
 	if err != nil {
 		return domain.AnularBoletaResponse{}, err
 	}
 
 	return domain.AnularBoletaResponse{
-		Boleta:                    boletaAnulada,
-		StockDevuelto:             true,
-		ReferenciaDevolucionStock: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-		FechaAnulacion:            ahora,
+		Boleta:         boletaAnulada,
+		StockDevuelto:  false,
+		FechaAnulacion: ahora,
 	}, nil
 }

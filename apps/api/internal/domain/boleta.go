@@ -3,9 +3,10 @@ package domain
 import "errors"
 
 var (
-	ErrNoEncontrada = errors.New("no existe una boleta con el ID especificado")
-	ErrYaAnulada    = errors.New("la boleta ya se encuentra ANULADA; no se puede volver a devolver el stock")
-	ErrValidacion   = errors.New("error de validación en los datos de la boleta")
+	ErrNoEncontrada          = errors.New("no existe una boleta con el ID especificado")
+	ErrYaAnulada             = errors.New("la boleta ya se encuentra ANULADA; no se puede volver a devolver el stock")
+	ErrValidacion            = errors.New("error de validación en los datos de la boleta")
+	ErrConflictoIdempotencia = errors.New("la clave de idempotencia ya fue utilizada para otra solicitud")
 )
 
 type ItemBoleta struct {
@@ -44,7 +45,7 @@ type AnularBoletaRequest struct {
 type AnularBoletaResponse struct {
 	Boleta                    Boleta `json:"boleta"`
 	StockDevuelto             bool   `json:"stock_devuelto"`
-	ReferenciaDevolucionStock string `json:"referencia_devolucion_stock"`
+	ReferenciaDevolucionStock string `json:"referencia_devolucion_stock,omitempty"`
 	FechaAnulacion            string `json:"fecha_anulacion"`
 }
 

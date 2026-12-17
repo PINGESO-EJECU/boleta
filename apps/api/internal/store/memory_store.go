@@ -14,13 +14,21 @@ type BoletaStore interface {
 	Listar(ctx context.Context, estado string, folio int64) ([]domain.Boleta, error)
 	ObtenerPorID(ctx context.Context, id string) (domain.Boleta, error)
 	Crear(ctx context.Context, boleta domain.Boleta) (domain.Boleta, error)
-	Anular(ctx context.Context, id, motivo, fechaAnulacion string) (domain.Boleta, error)
+	Anular(ctx context.Context, id, motivo, fechaAnulacion, usuarioID string) (domain.Boleta, error)
+	CrearIdempotente(ctx context.Context, boleta domain.Boleta, clave, usuarioID, solicitudHash string) (domain.Boleta, error)
 }
 
 type MemoryBoletaStore struct {
 	mu          sync.RWMutex
 	boletas     []domain.Boleta
 	ultimoFolio int64
+	emisiones   map[string]registroEmision
+}
+
+type registroEmision struct {
+	usuarioID     string
+	solicitudHash string
+	boleta        domain.Boleta
 }
 
 func NewMemoryBoletaStore() *MemoryBoletaStore {
@@ -113,6 +121,10 @@ func (s *MemoryBoletaStore) Crear(_ context.Context, boleta domain.Boleta) (doma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.crearBloqueado(boleta)
+}
+
+func (s *MemoryBoletaStore) crearBloqueado(boleta domain.Boleta) (domain.Boleta, error) {
 	if boleta.ID == "" {
 		var id [16]byte
 
@@ -140,7 +152,7 @@ func (s *MemoryBoletaStore) Crear(_ context.Context, boleta domain.Boleta) (doma
 	return boleta, nil
 }
 
-func (s *MemoryBoletaStore) Anular(_ context.Context, id, motivo, fechaAnulacion string) (domain.Boleta, error) {
+func (s *MemoryBoletaStore) Anular(_ context.Context, id, motivo, fechaAnulacion, usuarioID string) (domain.Boleta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -156,4 +168,44 @@ func (s *MemoryBoletaStore) Anular(_ context.Context, id, motivo, fechaAnulacion
 		}
 	}
 	return domain.Boleta{}, domain.ErrNoEncontrada
+}
+
+func (s *MemoryBoletaStore) CrearIdempotente(
+	_ context.Context,
+	boleta domain.Boleta,
+	clave, usuarioID, solicitudHash string,
+) (domain.Boleta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.emisiones == nil {
+		s.emisiones = make(map[string]registroEmision)
+	}
+
+	if registro, existe := s.emisiones[clave]; existe {
+		if registro.usuarioID != usuarioID ||
+			registro.solicitudHash != solicitudHash {
+			return domain.Boleta{}, domain.ErrConflictoIdempotencia
+		}
+
+		guardada := registro.boleta
+		guardada.Items = append([]domain.ItemBoleta(nil), guardada.Items...)
+		return guardada, nil
+	}
+
+	creada, err := s.crearBloqueado(boleta)
+	if err != nil {
+		return domain.Boleta{}, err
+	}
+
+	guardada := creada
+	guardada.Items = append([]domain.ItemBoleta(nil), creada.Items...)
+
+	s.emisiones[clave] = registroEmision{
+		usuarioID:     usuarioID,
+		solicitudHash: solicitudHash,
+		boleta:        guardada,
+	}
+
+	return creada, nil
 }
